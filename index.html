@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101f19">
+<meta name="description" content="Mow a trail, earn coins and tune your rig in Grass Skate.">
+<title>Grass Skate</title>
+<link rel="stylesheet" href="style.css">
+<script src="game.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6.9"/><path d="M12 8v8"/></symbol>
+<symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V4m0 1h7l2 2h5v10h-6l-2-2H5"/></symbol>
+<symbol id="vehicle" viewBox="0 0 24 24"><path d="M2 15v-4h13l2 3h5v3h-2m-9 0h4m-8 0H5m2-6 1-5h5l2 5"/><circle cx="8" cy="17" r="3"/><circle cx="17.5" cy="17" r="2.5"/></symbol>
+<symbol id="fuel" viewBox="0 0 24 24"><path d="M4 21V4h11v17m-12 0h14M4 11h11m0 3h2l1 4h2V9l-3-3"/></symbol>
+<symbol id="income" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M8 4l13 8-13 8z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></symbol>
+<symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0 5 6m0-6-5 6"/></symbol>
+</svg>
+<main id="game" data-mode="home" aria-label="Grass Skate">
+<canvas id="field" aria-label="Mower and grass field"></canvas>
+<header class="top">
+  <div class="wallet chip"><svg><use href="#coin"/></svg><span id="coins">0</span></div>
+  <div class="record chip" aria-label="Personal best"><svg><use href="#flag"/></svg><span id="best">0 m</span></div>
+  <button id="soundToggle" class="chip sound" aria-label="Turn sound on" aria-pressed="false"><svg><use href="#mute"/></svg></button>
+  <button id="clearData" class="chip home-only">Clear data</button>
+</header>
+<dialog id="resetDialog" aria-labelledby="resetTitle">
+  <h2 id="resetTitle">Start over?</h2>
+  <p>This permanently clears your coins, upgrades, and best distance in this browser.</p>
+  <form method="dialog">
+    <button class="chip" autofocus>Cancel</button>
+    <button type="button" id="confirmReset" class="chip">Clear data</button>
+  </form>
+</dialog>
+<section class="hero home-only" aria-label="Grass Skate title">
+  <div class="hero-title"><h1>GRASS<span>SKATE</span></h1></div>
+  <div class="legend"><span><i></i> Soft grass</span><span><i></i> Tough grass</span></div>
+</section>
+<section class="garage home-only" aria-label="Garage">
+  <h2 id="rigName" aria-live="polite"></h2>
+  <div id="upgrades" class="upgrades"></div>
+  <button id="start" class="primary"><svg><use href="#play"/></svg> Start run</button>
+  <p class="controls-note"><span class="keyboard"><kbd>A</kbd> <kbd>D</kbd> steer · Hold Space to drive</span><span class="touch">Hold the stick to drive · Drag to steer</span></p>
+</section>
+<section class="run-hud run-only" aria-label="Run stats">
+  <div id="grade"></div><div id="driveHint"></div><div class="distance"><strong id="distance">0</strong><span>m</span></div>
+  <div class="tank"><svg><use href="#fuel"/></svg><div id="fuelMeter" class="meter" role="progressbar" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><div id="fuelBar"></div></div><b id="fuelPercent">100%</b></div>
+  <div class="tank blade-tank"><span>Blade</span><div id="bladeMeter" class="meter" role="progressbar" aria-label="Blade durability" aria-valuemin="0" aria-valuemax="100"><div id="bladeBar"></div></div><b id="bladePercent">100%</b></div>
+</section>
+<aside class="route-meter run-only" aria-label="Distance progress">
+  <div id="routeFill"></div>
+  <span id="bestMark"></span><span id="currentMark"></span>
+</aside>
+<div class="steering run-only">
+  <div id="joystick" aria-label="Hold to drive, drag left or right to steer"><div id="stick"></div></div>
+</div>
+<dialog id="results" aria-labelledby="resultTitle">
+  <div class="result-icon"><svg><use href="#flag"/></svg></div>
+  <p id="resultTag">TANK EMPTY</p>
+  <h2 id="resultTitle">Run complete</h2>
+  <div class="result-stats">
+    <div><span>Distance</span><strong id="resultDistance">0 m</strong></div>
+    <div><span>Coins earned</span><strong id="resultCoins">+0</strong></div>
+  </div>
+  <p id="resultNote">Grass regrows and blades are restored for the next run.</p>
+  <button id="back" class="primary">Back to garage</button>
+</dialog>
+</main>
+</body>
+</html>
