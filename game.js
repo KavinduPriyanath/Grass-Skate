@@ -10,6 +10,23 @@ const stick = byId("stick");
 const saveKey = "grass-skate-v1";
 const columns = 31;
 const cellSize = 1.15;
+const stationDistance = 151;
+const trainParts = [
+  { id: "lamp", name: "Headlamp", label: "Lamp", distance: 48, x: 3.45 },
+  { id: "wheel", name: "Drive wheel", label: "Wheel", distance: 66, x: -8.05 },
+  { id: "rod", name: "Connecting rod", label: "Rod", distance: 91, x: 4.6 },
+  { id: "whistle", name: "Whistle", label: "Whistle", distance: 111, x: -3.45 },
+  { id: "boiler", name: "Boiler", label: "Boiler", distance: 148, x: 3.45 },
+];
+const partsByRow = new Map(trainParts.map(part => [Math.round(part.distance / cellSize), part]));
+const orchard = [
+  { distance: 13.8, col: 15, fruit: "apple" },
+  { distance: 19.55, col: 18, fruit: "orange" },
+  { distance: 24.15, col: 12, fruit: "apple" },
+  { distance: 29.9, col: 20, fruit: "orange" },
+  { distance: 54.05, col: 17, fruit: "apple" },
+  { distance: 65.55, col: 11, fruit: "orange" },
+];
 const edge = 13.8;
 const cutterReach = 2.85;
 const launchEdge = 2 * cellSize;
@@ -18,7 +35,7 @@ const pushSpeed = 7.8;
 const landingDistance = launchEdge + pushSpeed * Math.sqrt(2 * launchDrop / 12);
 const upgrades = [
   { key: "vehicle", title: "Vehicle", detail: "Bigger tank", base: 65 },
-  { key: "blade", title: "Blade", detail: "Cut & last longer", base: 55 },
+  { key: "blade", title: "Blade", detail: "Cut faster", base: 55 },
   { key: "income", title: "Income", detail: "Earn more", base: 75 },
 ];
 
@@ -36,7 +53,7 @@ if (saved.levels?.fuel && !saved.levels.blade) {
   saved.levels.vehicle = saved.levels.fuel;
 }
 const tier = key => Math.floor((profile.levels[key] - 1) / 5);
-const rigNames = ["Pedal mower", "Motor trike", "Field tractor", "Harvest master"];
+const rigNames = ["Wooden sled", "Motor trolley", "Field trolley", "Harvest trolley"];
 const profile = {
   coins: Number.isFinite(saved.coins) ? Math.max(0, saved.coins) : 0,
   best: Number.isFinite(saved.best) ? Math.max(0, saved.best) : 0,
@@ -45,10 +62,27 @@ const profile = {
   ])),
   sound: saved.sound === true,
 };
+const savedPlants = data => Array.isArray(data.cutPlants)
+  ? data.cutPlants.filter(id => typeof id === "string" && /^\d+:\d+$/.test(id)) : [];
+const cutPlants = new Set(savedPlants(saved));
+
+const savedTrain = data => Array.isArray(data.trainParts)
+  ? trainParts.filter(part => data.trainParts.includes(part.id)).map(part => part.id) : [];
+const installedParts = new Set(savedTrain(saved));
+let trainCalled = Boolean(saved.trainCalled && installedParts.size === trainParts.length);
+let trainArrival = null;
+let foundThisRun = [];
+let noticeUntil = 0;
 
 function save() {
   try {
-    localStorage.setItem(saveKey, JSON.stringify(profile));
+    const previous = readSave();
+    for (const id of savedPlants(previous)) cutPlants.add(id);
+    for (const id of savedTrain(previous)) installedParts.add(id);
+    trainCalled ||= Boolean(previous.trainCalled && installedParts.size === trainParts.length);
+    localStorage.setItem(saveKey, JSON.stringify({
+      ...profile, cutPlants: [...cutPlants], trainParts: [...installedParts], trainCalled,
+    }));
   } catch {
     // Progress remains available in memory when browser storage is unavailable.
   }
@@ -61,7 +95,7 @@ let tapped = false;
 const keys = new Set();
 const particles = [];
 const cut = new Map();
-const run = { x: 0, z: 0, fuel: 0, capacity: 0, tilt: 0, speed: 0, blade: 0, bladeMax: 1 };
+const run = { x: 0, z: 0, fuel: 0, capacity: 0, tilt: 0, speed: 0, cutterAngle: 0 };
 let mode = "home";
 let width = 450;
 let height = 820;
@@ -93,7 +127,24 @@ function refreshWallet() {
   byId("best").textContent = profile.best.toLocaleString() + " m";
 }
 
+function refreshRailway() {
+  const next = trainParts.find(part => !installedParts.has(part.id));
+  byId("railCount").textContent = installedParts.size + " / " + trainParts.length + " parts";
+  byId("railParts").replaceChildren(...trainParts.map(part => {
+    const item = document.createElement("li");
+    const installed = installedParts.has(part.id);
+    item.textContent = part.label;
+    item.classList.toggle("installed", installed);
+    item.setAttribute("aria-label", part.name + (installed ? " installed" : " missing"));
+    return item;
+  }));
+  byId("railHint").textContent = trainCalled ? "The orchard train is running." :
+    next ? "Next: " + next.name + " near " + next.distance + " m" : "Locomotive ready for its first fruit delivery.";
+  byId("callTrain").hidden = Boolean(next || trainCalled);
+}
+
 function refreshShop() {
+  refreshRailway();
   refreshWallet();
   byId("rigName").textContent = rigNames[tier("vehicle")];
   const active = document.activeElement?.dataset.upgrade;
@@ -195,10 +246,11 @@ function setMode(next) {
 function start() {
   if (mode !== "home") return;
   const capacity = 1.35 + (profile.levels.vehicle - 1) * 2;
-  Object.assign(run, { x: 0, z: 0, fuel: capacity, capacity, tilt: 0, speed: 0 });
+  Object.assign(run, { x: 0, z: 0, fuel: capacity, capacity, tilt: 0, speed: 0, cutterAngle: 0 });
   cut.clear();
-  run.bladeMax = (32 + (profile.levels.blade - 1) * 5) * (tier("blade") + 1);
-  run.blade = run.bladeMax;
+  foundThisRun = [];
+  noticeUntil = 0;
+  byId("partNotice").textContent = "";
   cameraX = 0;
   cameraZ = 0;
   particles.length = 0;
@@ -226,6 +278,9 @@ function finish() {
   byId("resultTag").textContent = record ? "NEW PERSONAL BEST" : "TANK EMPTY";
   byId("resultDistance").textContent = distance.toLocaleString() + " m";
   byId("resultCoins").textContent = "+" + coins.toLocaleString();
+  byId("resultNote").textContent = foundThisRun.length
+    ? "Installed: " + foundThisRun.join(", ") + "."
+    : "Grass regrows. Cut fruit plants stay cut.";
   results.showModal();
   chime(410, 620);
 }
@@ -264,8 +319,7 @@ function refreshHud() {
     run.z < landingDistance ? "Off the ledge" : inWater() ? "Steer " + (run.x < bridgeCenter(run.z) ? "right" : "left") + " to the bridge" :
     run.fuel === 0 ? "Empty tank · Coasting" : powered ? "" :
     run.speed > 0 ? "Coasting" : "Hold stick, screen or Space to drive";
-  const bladePercent = Math.ceil(run.blade / run.bladeMax * 100);
-  const display = [distance, percent, bladePercent, terrain, hint].join(":");
+  const display = [distance, percent, terrain, hint].join(":");
   if (lastDisplayed === display) return;
   lastDisplayed = display;
   byId("bestMark").textContent = "Best " + profile.best + " m";
@@ -277,9 +331,6 @@ function refreshHud() {
   byId("fuelMeter").setAttribute("aria-valuenow", percent);
   byId("fuelBar").style.width = percent + "%";
   byId("fuelBar").classList.toggle("low", percent <= 24);
-  byId("bladePercent").textContent = bladePercent ? bladePercent + "%" : "Broken";
-  byId("bladeBar").style.width = bladePercent + "%";
-  byId("bladeMeter").setAttribute("aria-valuenow", bladePercent);
 }
 
 function moveStick(event) {
@@ -321,6 +372,10 @@ byId("confirmReset").addEventListener("click", () => {
   profile.coins = 0;
   profile.best = 0;
   cut.clear();
+  cutPlants.clear();
+  installedParts.clear();
+  trainCalled = false;
+  trainArrival = null;
   for (const { key } of upgrades) profile.levels[key] = 1;
   save();
   resetDialog.close();
@@ -328,6 +383,16 @@ byId("confirmReset").addEventListener("click", () => {
   byId("start").focus();
 });
 
+byId("callTrain").addEventListener("click", () => {
+  if (mode !== "home" || trainCalled || installedParts.size !== trainParts.length) return;
+  trainCalled = true;
+  trainArrival = elapsed;
+  save();
+  refreshRailway();
+  resize();
+  byId("start").focus();
+  chime(330, 660);
+});
 byId("start").addEventListener("click", start);
 byId("back").addEventListener("click", goHome);
 results.addEventListener("cancel", (event) => {
@@ -408,14 +473,45 @@ function grass(col, row) {
   return ((cut.get(row) || 0) & (1 << col)) ? 0 : naturalGrass(col, row);
 }
 
+function fruitPlantAt(row) {
+  const section = Math.floor(row * cellSize / 82);
+  if (section < 0) return null;
+  const plant = orchard.find(entry => Math.round((section * 82 + entry.distance) / cellSize) === row);
+  if (!plant) return null;
+  const col = section % 2 ? columns - 1 - plant.col : plant.col;
+  return { id: section + ":" + plant.col, col, fruit: plant.fruit };
+}
+
 function mow(row, center, halfWidth) {
+  const left = cellCol(center - halfWidth);
+  const right = cellCol(center + halfWidth);
+  const part = partsByRow.get(row);
+  if (part && !installedParts.has(part.id) && cellCol(part.x) >= left && cellCol(part.x) <= right) {
+    installedParts.add(part.id);
+    foundThisRun.push(part.name);
+    byId("partNotice").textContent = part.name + " recovered";
+    noticeUntil = elapsed + 3.5;
+    chime(570, 930);
+    save();
+  }
+  const plant = fruitPlantAt(row);
+  if (plant && plant.col >= left && plant.col <= right && !cutPlants.has(plant.id)) {
+    cutPlants.add(plant.id);
+    for (let i = 0; i < 5; i++) {
+      particles.push({
+        x: columnX(plant.col), z: row * cellSize, y: 1.15, kind: 1,
+        color: plant.fruit === "apple" ? "#ff5259" : "#ffaf34",
+        vx: (i - 2) * .85, vz: -.7, vy: 2.4, life: .9, spin: i,
+      });
+    }
+    save();
+  }
   let mask = cut.get(row) || 0;
-  for (let col = cellCol(center - halfWidth); col <= cellCol(center + halfWidth) && run.blade > 0; col++) {
+  for (let col = left; col <= right; col++) {
     const bit = 1 << col;
     const kind = naturalGrass(col, row);
     if ((mask & bit) || !kind) continue;
     mask |= bit;
-    run.blade = Math.max(0, run.blade - (kind === 2 ? 2 : 1));
     const count = particles.length > 110 ? 1 : 4;
     for (let i = 0; i < count; i++) {
       particles.push({
@@ -485,9 +581,9 @@ function update(dt) {
   }
   const driving = Boolean(throttle && !launching && !stuck && run.fuel > 0);
   if (driving && !powered) {
-    for (const side of tier("vehicle") ? [-1, 1] : []) {
+    if (tier("vehicle")) {
       for (let i = 0; i < 4; i++) {
-        smoke.push({ x: run.x + side * .98, z: run.z - .37, age: -i * .065 });
+        smoke.push({ x: run.x, z: run.z - .75, age: -i * .065 });
       }
     }
   }
@@ -498,21 +594,26 @@ function update(dt) {
     if (smoke[i].age > .78) smoke.splice(i, 1);
   }
   const slope = grade(run.z);
-  const wornOut = run.blade === 0 && resistance > 0;
-  const cruise = wornOut ? (resistance === 2 ? 1.6 : 2.6) : [10, 7.6, 4.9][resistance] + power * [0, .15, .29][resistance] + tier("vehicle") * .65;
+  const cruise = [10, 7.6, 4.9][resistance] + power * [0, .15, .29][resistance] + tier("vehicle") * .65;
   const burn = [1, 1.12, Math.max(1.19, 1.55 - power * .033)][resistance];
   const motorTime = driving ? Math.min(dt, run.fuel / burn) : 0;
   run.fuel = Math.max(0, run.fuel - (stuck ? dt * Math.max(1.8, run.capacity / 8) : motorTime * burn));
   if (run.fuel < .000001) run.fuel = 0;
-  const drag = (wornOut ? 4 : [1, 1.45, 2.05][resistance]) + run.speed * .14;
+  const drag = [1, 1.45, 2.05][resistance] + run.speed * .14;
   const oldSpeed = run.speed;
   run.speed = launching ? pushSpeed : Math.max(0, oldSpeed + (cruise - oldSpeed) * 2.4 * motorTime
     - drag * (dt - motorTime) - slope * 12 * dt);
-  run.z += (oldSpeed + run.speed) * .5 * dt;
+  const travel = (oldSpeed + run.speed) * .5 * dt;
+  run.z += travel;
   if (inWater()) run.speed = 0;
-  const endRow = Math.floor((run.z + cutter + .35) / cellSize);
-  for (let row = firstRow; row <= endRow && !launching && run.speed > 0 && run.blade > 0; row++) {
-    mow(row, (previousX + run.x) / 2, halfWidth);
+  const cuttersPowered = !launching && !inWater() && run.fuel > 0;
+  const cutterRate = cuttersPowered ? 13 : Math.min(13, run.speed * 1.45);
+  run.cutterAngle = (run.cutterAngle + dt * cutterRate) % (Math.PI * 2);
+  if (!launching && !inWater() && travel > 0) {
+    const endRow = Math.floor((run.z + cutter + .35) / cellSize);
+    for (let row = firstRow; row <= endRow; row++) {
+      mow(row, (previousX + run.x) / 2, halfWidth);
+    }
   }
   cameraX += (run.x - cameraX) * Math.min(1, dt * 5);
   cameraZ = run.z;
@@ -525,6 +626,10 @@ function update(dt) {
     particle.vy -= dt * 11;
     particle.spin += dt * 9;
     if (particle.life <= 0 || particle.y < 0) particles.splice(i, 1);
+  }
+  if (noticeUntil && elapsed >= noticeUntil) {
+    noticeUntil = 0;
+    byId("partNotice").textContent = "";
   }
   refreshHud();
   if (!launching && run.fuel === 0 && run.speed === 0) finish();
@@ -792,6 +897,237 @@ function windmill(row) {
   ctx.restore();
 }
 
+function railCenter(z) {
+  return -4.6 * Math.sin(Math.PI * (z + 7) / 82);
+}
+
+function railHeight(z) {
+  return z < launchEdge ? .06 : .06 + launchDrop * clamp((8 - z) / (8 - launchEdge), 0, 1);
+}
+
+function drawTrack(row) {
+  const z = row * cellSize;
+  if (z < 0 || z >= stationDistance) return;
+  const end = Math.min(stationDistance, z + cellSize + .035);
+  const x = railCenter(z);
+  const trestle = riverRow(row);
+  const visible = trestle || z < 8 || rand(row, 826) < .07 ||
+    !grass(cellCol(x - .53), row) || !grass(cellCol(x + .53), row);
+  if (!visible) return;
+
+  function strip(from, to, left, right, color, lift = 0) {
+    const nearX = railCenter(from);
+    const farX = railCenter(to);
+    polygon([
+      project(nearX + left, from, railHeight(from) + lift),
+      project(nearX + right, from, railHeight(from) + lift),
+      project(farX + right, to, railHeight(to) + lift),
+      project(farX + left, to, railHeight(to) + lift),
+    ], color);
+  }
+  if (trestle) {
+    strip(z, end, -.94, .94, "#68492d", .11);
+    strip(z, end, -.82, .82, "#9d7346", .16);
+  }
+  strip(z + .12, Math.min(end, z + .33), -.9, .9, "#604128", .18);
+  for (const side of [-1, 1]) {
+    const offset = side * .53;
+    strip(z, end, offset - .09, offset + .09, "#51433e", .22);
+    strip(z, end, offset - .048, offset + .048, "#c7ac83", .25);
+  }
+}
+
+function drawRailPart(row) {
+  const part = partsByRow.get(row);
+  if (!part || installedParts.has(part.id)) return;
+  const p = project(part.x, row * cellSize);
+  const scale = p.scale;
+  if (p.x < -40 || p.x > width + 40) return;
+  ctx.save();
+  ctx.translate(p.x, p.y - scale * (30 + Math.sin(elapsed * 3) * 3));
+  ctx.scale(scale, scale);
+  ellipse(0, 29, 13, 4, "#33462788");
+  ellipse(0, 0, 20, 20, "#f8c95545");
+  switch (part.id) {
+    case "lamp":
+      ctx.fillStyle = "#995920";
+      ctx.fillRect(-9, -9, 18, 20);
+      ellipse(0, -1, 10, 10, "#eaa427");
+      ellipse(0, -1, 6, 6, "#fff3a0");
+      break;
+    case "wheel":
+      ellipse(0, 0, 13, 13, "#304351");
+      ellipse(0, 0, 9, 9, "#b35c3a");
+      ctx.fillStyle = "#ead09b";
+      ctx.fillRect(-2, -9, 4, 18);
+      ctx.fillRect(-9, -2, 18, 4);
+      break;
+    case "rod":
+      ctx.rotate(-.53);
+      ctx.fillStyle = "#a6b9be";
+      ctx.fillRect(-14, -4, 28, 8);
+      for (const x of [-14, 14]) {
+        ellipse(x, 0, 5.5, 5.5, "#697f89");
+        ellipse(x, 0, 2.4, 2.4, "#263e52");
+      }
+      break;
+    case "whistle":
+      ctx.fillStyle = "#f8bc48";
+      ctx.fillRect(-5, -13, 10, 24);
+      ellipse(0, -13, 7, 3.5, "#ffe29a");
+      ctx.fillStyle = "#9a6128";
+      ctx.fillRect(-5, -3, 8, 3);
+      break;
+    case "boiler":
+      ctx.fillStyle = "#4d6770";
+      ctx.fillRect(-13, -8, 23, 16);
+      ellipse(9, 0, 7, 8, "#bec5af");
+      ellipse(9, 0, 4, 5, "#556b71");
+      ctx.fillStyle = "#e0a948";
+      ctx.fillRect(-9, -9, 3, 18);
+      break;
+  }
+  ctx.restore();
+}
+
+function drawPartMarkers() {
+  if (mode !== "run") return;
+  ctx.save();
+  ctx.font = "bold 12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 2;
+  // Draw the nearest marker last so it stays readable when markers overlap.
+  for (let i = trainParts.length - 1; i >= 0; i--) {
+    const part = trainParts[i];
+    const z = Math.round(part.distance / cellSize) * cellSize;
+    const ahead = z - cameraZ;
+    if (installedParts.has(part.id) || ahead < 0 || ahead > 58) continue;
+    const point = project(part.x, z, 1.75);
+    const x = clamp(point.x, 18, width - 18);
+    const bob = Math.sin(elapsed * 4.5) * 3;
+    const y = point.y - 8 + bob;
+    const size = 10 + 5 * (1 - ahead / 58);
+    const offset = clamp(point.x - x, -12, 12);
+    polygon([
+      { x: x - size * .40, y: y - size * 1.9 },
+      { x: x + size * .40, y: y - size * 1.9 },
+      { x: x + size * .40, y: y - size },
+      { x: x + size, y: y - size },
+      { x: x + offset, y },
+      { x: x - size, y: y - size },
+      { x: x - size * .40, y: y - size },
+    ], "#87ff42", "#13472a");
+    if (ahead > 15) continue;
+    const labelWidth = ctx.measureText(part.name).width + 14;
+    const labelX = clamp(x, labelWidth / 2, width - labelWidth / 2);
+    const labelY = y - size * 1.9 - 5;
+    ctx.fillStyle = "#234332";
+    ctx.fillRect(labelX - labelWidth / 2, labelY - 15, labelWidth, 17);
+    ctx.fillStyle = "#edffd8";
+    ctx.fillText(part.name, labelX, labelY - 2);
+  }
+  ctx.restore();
+}
+
+function drawStation(row) {
+  if (row !== Math.floor(stationDistance / cellSize)) return;
+  const point = project(railCenter(stationDistance) - 3, stationDistance);
+  ctx.save();
+  ctx.translate(point.x, point.y);
+  ctx.scale(point.scale, point.scale);
+  ctx.fillStyle = "#ae7851";
+  ctx.fillRect(-28, -31, 56, 31);
+  polygon([{x:-35,y:-30},{x:0,y:-52},{x:35,y:-30}], "#752b32");
+  ctx.fillStyle = "#623d30";
+  ctx.fillRect(-7, -21, 14, 21);
+  ctx.fillStyle = "#ffe1a1";
+  ctx.font = "bold 8px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("ORCHARD", 0, -23);
+  ctx.restore();
+}
+
+function drawOrchardTrain() {
+  if (!trainCalled || mode !== "home") return;
+  const progress = trainArrival === null ? 1 : clamp((elapsed - trainArrival) / 5, 0, 1);
+  const z = 9 + 57 * (1 - progress) ** 2;
+  const wagonZ = z + 4.3;
+  const wagon = project(railCenter(wagonZ), wagonZ, railHeight(wagonZ));
+  ctx.save();
+  ctx.translate(wagon.x, wagon.y);
+  ctx.scale(wagon.scale, wagon.scale);
+  for (const x of [-17, 17]) ellipse(x, -4, 6, 7, "#243443");
+  ctx.fillStyle = "#704932";
+  ctx.fillRect(-22, -15, 44, 11);
+  for (const x of [-17, 1]) {
+    ctx.fillStyle = "#c18548";
+    ctx.fillRect(x, -26, 16, 14);
+    for (let i = 0; i < 3; i++) {
+      ellipse(x + 4 + i * 4, -27, 3, 3, x < 0 ? "#e84843" : "#ffa630");
+    }
+  }
+  ctx.restore();
+  const p = project(railCenter(z), z, railHeight(z));
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(p.scale, p.scale);
+  ellipse(0, 2, 27, 8, "#24423380");
+  for (const x of [-19, 19]) ellipse(x, -5, 7, 8, "#243443");
+  ctx.fillStyle = "#962e36";
+  ctx.fillRect(-22, -32, 44, 29);
+  ctx.fillStyle = "#3e6750";
+  ctx.fillRect(-16, -52, 32, 22);
+  ctx.fillStyle = "#29443b";
+  ctx.fillRect(-20, -54, 40, 5);
+  ctx.fillStyle = "#ffdc83";
+  ctx.fillRect(-10, -48, 8, 9);
+  ctx.fillRect(2, -48, 8, 9);
+  ellipse(0, -21, 15, 14, "#254857");
+  ellipse(0, -21, 11, 10, "#597681");
+  ellipse(0, -32, 6, 6, "#fff0a5");
+  ctx.fillStyle = "#2a4152";
+  ctx.fillRect(-4, -46, 8, 13);
+  ctx.fillRect(-6, -48, 12, 4);
+  polygon([{x:-23,y:-8},{x:23,y:-8},{x:27,y:0},{x:-27,y:0}], "#dbac55");
+  for (let i = 0; i < 3; i++) {
+    const phase = (elapsed * .75 + i / 3) % 1;
+    ellipse(-phase * 18, -49 - phase * 34, 4 + phase * 7, 3 + phase * 5,
+      "rgba(255,248,222," + (1 - phase) * .64 + ")");
+  }
+  ctx.restore();
+}
+
+function drawFruitPlant(row) {
+  const plant = fruitPlantAt(row);
+  if (!plant) return;
+  const point = project(columnX(plant.col), row * cellSize);
+  ctx.save();
+  ctx.translate(point.x, point.y);
+  ctx.scale(point.scale, point.scale);
+  ellipse(4, 2, 20, 7, "#244e3270");
+  if (cutPlants.has(plant.id)) {
+    ctx.fillStyle = "#855033";
+    ctx.fillRect(-7, -8, 14, 8);
+    ellipse(0, -8, 7, 3.5, "#ffce84");
+    ellipse(0, -8, 3.5, 1.5, "#bd8150");
+  } else {
+    const apple = plant.fruit === "apple";
+    ctx.fillStyle = "#875637";
+    ctx.fillRect(-4, -32, 8, 32);
+    ctx.fillStyle = "#c78b50";
+    ctx.fillRect(-3, -26, 2, 23);
+    ellipse(0, -39, 23, 24, "#175a38");
+    ellipse(-8, -46, 15, 16, apple ? "#489f3e" : "#469742");
+    ellipse(10, -43, 13, 16, "#2e853e");
+    ellipse(0, -55, 12, 10, "#78bd55");
+    for (const [x, y] of [[-11, -44], [10, -49], [1, -35], [14, -33], [-2, -58]]) {
+      ellipse(x, y, 4.8, 4.8, apple ? "#ee4049" : "#ffac28");
+      ellipse(x - 1.4, y - 1.5, 1.35, 1.35, apple ? "#ffbb99" : "#ffec8c");
+    }
+  }
+  ctx.restore();
+}
+
 function drawGrassRow(row) {
   if (row * cellSize < 8 || riverRow(row)) return;
   const z = row * cellSize + .53;
@@ -802,17 +1138,15 @@ function drawGrassRow(row) {
   for (let col = start; col <= (cameraX + offset) / cellSize + 15; col += stride) {
     const outside = col < 0 || col >= columns;
     const kind = outside ? 1 : grass(col, row);
-    if (!kind) continue;
+    const spriteKind = kind || naturalGrass(col, row);
     const r = rand(col, row);
     const point = project(columnX(col) + (r - .5) * .31, z + (r - .5) * .46);
-    const sprite = blades[kind][Math.floor(r * 8)];
-    const w = (36 + 7 * r) * point.scale * stride;
+    const sprite = blades[spriteKind][Math.floor(r * 8)];
+    const w = (44 + 6 * r) * point.scale * stride;
     const verge = z % 82 > 29 && z % 82 < 48;
-    const flattened = mode !== "home" && run.blade === 0 &&
-      Math.abs(point.x - project(run.x, z).x) < 21 * point.scale &&
-      z > run.z - 1.1 && z < run.z + 1.65;
-    const h = (kind === 2 ? 56 + 14*r : 40 + 12*r) * point.scale * (flattened ? .18 : verge ? .48 : 1);
-    const breeze = Math.sin(elapsed * 2 + z * .31 + col * .7) * point.scale * 1.9;
+    const baseHeight = spriteKind === 2 ? 56 + 14 * r : 40 + 12 * r;
+    const h = (kind ? baseHeight * (verge ? .65 : 1) : 8 + 4 * r) * point.scale;
+    const breeze = Math.sin(elapsed * 2 + z * .31 + col * .7) * point.scale * 1.9 * (kind ? 1 : .15);
     ctx.drawImage(sprite, point.x - w / 2 + breeze, point.y - h * .96, w, h);
     if (outside && r > .974) {
       const tree = scale * (70 + rand(row, col) * 95);
@@ -825,19 +1159,6 @@ function drawGrassRow(row) {
           ["#106453", "#128569", "#38af75"][tier]);
       }
     }
-    if (scale > .28 && r > .82) {
-      const y = point.y - h * .71;
-      for (const side of [-1, 1]) {
-        ellipse(point.x + side * 5 * scale, y + 12 * scale, 8 * scale, 3 * scale, "#258e59", -side * .7);
-      }
-      const color = ["#ff6691", "#fffbe9", "#a988ff", "#ff8942"][Math.floor(rand(row, col) * 4)];
-      for (let petal = 0; petal < 5; petal++) {
-        const angle = petal * Math.PI * .4;
-        ellipse(point.x + Math.cos(angle) * 3.6 * scale, y + Math.sin(angle) * 3.6 * scale,
-          3 * scale, 3 * scale, color);
-      }
-      ellipse(point.x, y, 2.6 * scale, 2.6 * scale, "#ffdf49");
-    }
   }
 }
 
@@ -847,8 +1168,9 @@ function disc(x,y,r,flat) {
   const metal = ctx.createLinearGradient(x-r,y-r,x+r,y+r);
   for (const [stop,color] of [[0,"#809bb1"],[.34,"white"],[.51,"#b6cfdd"],[.72,"white"],[1,"#7896af"]]) metal.addColorStop(stop,color);
   const points = [];
+  const rotation = mode === "home" ? elapsed * .9 : run.cutterAngle;
   for (let i=0;i<teeth*3;i++) {
-    const angle = i*Math.PI*2/(teeth*3) + elapsed*(mode==="run" ? 13 : .9);
+    const angle = i*Math.PI*2/(teeth*3) + rotation;
     const radius = r * (i%3===0 ? (teeth<10 ? .42 : .81) : i%3===1 ? 1 : .91);
     points.push({x:x+Math.cos(angle)*radius,y:y+Math.sin(angle)*radius*flat});
   }
@@ -857,19 +1179,22 @@ function disc(x,y,r,flat) {
   ctx.lineWidth = Math.max(1.5, r * .075);
   polygon(points, metal, "#263d55");
   ctx.restore();
+  // An off-center painted mark makes rotation legible on high-tooth cutters.
+  ellipse(x + Math.cos(rotation) * r * .58, y + Math.sin(rotation) * r * .58 * flat,
+    r * .13, r * .085 * flat, "#385875");
   ellipse(x, y, r * .31, r * .31 * flat, "#45657d");
   ellipse(x, y - 1, r * .21, r * .21 * flat, "#ffca42");
   ellipse(x - r * .055, y - r * .08, r * .075, r * .05, "#fff4ac");
 }
 
-function drawRig(front, rider = true) {
+function drawRig(front) {
   const stage = tier("vehicle");
   const cutters = tier("blade")+1;
   const yaw = front ? .58 : run.tilt*.27;
   const direction = front ? 1 : -1;
   const point = ([x,z,h]) => ({
     x:24*(x*Math.cos(yaw)+z*Math.sin(yaw)),
-    y:direction*(front ? 10 : Math.min(17,height*.018))*(z*Math.cos(yaw)-x*Math.sin(yaw))
+    y:direction*(front ? 10 : Math.min(24, height * .027))*(z*Math.cos(yaw)-x*Math.sin(yaw))
       - 23*(h+(front ? 0 : (run.z < landingDistance ? 0 : grade(run.z)) * z))
   });
   function rod(a,b,size,color) {
@@ -895,9 +1220,13 @@ function drawRig(front, rider = true) {
     face([[-w,end,low],[w,end,low],[w,end,high],[-w,end,high]],colors[1]);
     face([[-w,back,high],[w,back,high],[w,nose,high],[-w,nose,high]],colors[2]);
   }
-  const red=stage===3?["#aa5015","#ff9220","#ffe567"]:["#a91f30","#ed3836","#ff7450"];
-  const steel=["#273650","#425977","#a3c4cf"];
-  const seat=[.36,1.02,1.48,1.69][stage];
+  const wood = ["#8b4d27", "#ad6837", "#e5a963"];
+  const steel = ["#2c4356", "#405a68", "#94aeb5"];
+  const wheels = [
+    [-.97, -.94], [.97, -.94],
+    [-.97, .72], [.97, .72],
+  ].slice(0, profile.levels.vehicle - 1);
+  const wheelRadius = 10 + stage * 1.5;
   const wheel=(x,z,r)=>{
     const p=point([x,z,r/24]);
     ellipse(p.x,p.y,r*.76,r,"#19233a");
@@ -906,105 +1235,42 @@ function drawRig(front, rider = true) {
     ellipse(p.x-3,p.y,r*.16,r*.32,"#63758a");
   };
   function deck() {
-    if (!front && run.blade === 0) return;
     const spacing = 1.78;
     for (let i = cutters - 1; i >= 0; i--) {
       const offset = (i - (cutters - 1) / 2) * spacing;
       const hub = [offset, cutterReach, .22];
       rod([offset * .3, 1.28, .34], hub, 4.4, "#263d55");
-      rod([offset * .3, 1.28, .34], hub, 2.5, cutters === 1 ? "#c3d8e5" : red[2]);
+      rod([offset * .3, 1.28, .34], hub, 2.5, stage ? "#f3a949" : "#c3d8e5");
     }
     for (let i = cutters - 1; i >= 0; i--) {
       const offset = (i - (cutters - 1) / 2) * spacing;
       const center = point([offset, cutterReach, .22]);
-      disc(center.x, center.y, 21, front ? .58 : .68);
+      disc(center.x, center.y, 22, front ? .62 : .76);
     }
   }
-  ellipse(1,3,stage?43:31,17,"#18363366");
-  if(!front) deck();
-  if(!stage) {
-    rod([0,-1,.26],[0,1,.26],5,red[0]);
-    rod([0,-1,.31],[0,1,.31],3,red[2]);
-    wheel(0,-1,6);
-    wheel(0,1,6);
-  } else {
-    const track=stage===1 ? .88:1.13;
-    const rear=stage===1?13:18;
-    wheel(track,-.94,rear);
-    block(track,-1.35,stage===1 ? .45:1.34,.34,seat-.19,red);
-    block(.73,-1.32,-.66,seat-.19,seat+.36,red);
-    ball([0,-1,seat+.39],4,2,"#28394e");
-    wheel(-track,-.94,rear);
-    if(stage===1) {
-      block(.42,-.1,.63,.4,.87,steel);
-      wheel(0,1,10);
-    } else {
-      wheel(track,1,13);
-      wheel(-track,1,13);
-    }
-    for(const side of [-1,1]) {
-      rod([side*.98,-.37,.7],[side*.98,-.37,1.9],3.6,"#596d86");
-      ball([side*.98,-.37,1.9],2.4,1.4,"#19243a");
+  ellipse(0, 3, 31, 17, "#18363366");
+  const farSide = direction * yaw > 0 ? 1 : -1;
+  for (const [x, z] of wheels) {
+    if (Math.sign(x) === farSide) wheel(x, z, wheelRadius);
+  }
+  block(.82, -1.27, 1.28, .12, .43, wood);
+  for (const x of [-.27, .27]) {
+    rod([x, -1.24, .44], [x, 1.25, .44], 1.5, "#905729");
+  }
+  for (const x of [-.68, .68]) {
+    for (const z of [-.99, .96]) ball([x, z, .45], 2, 1.5, "#ffe0a5");
+  }
+  if (stage) {
+    block(.56, -1.1, -.3, .43, .73 + stage * .05, steel);
+    block(.46, -.23, .48, .43, .73, ["#88461d", "#bd6729", "#f9b851"]);
+    for (const z of [-.92, -.72, -.52]) {
+      rod([-.4, z, .74 + stage * .05], [.4, z, .74 + stage * .05], 2, "#425661");
     }
   }
-  function cage() {
-    for(const side of [-1,1]) rod([side*.88,-.78,seat],[side*.88,-.78,seat+1.96],3.8,"#fff0bf");
-    rod([-.88,-.78,seat+1.96],[.88,-.78,seat+1.96],4,"#fff0bf");
+  for (const [x, z] of wheels) {
+    if (Math.sign(x) !== farSide) wheel(x, z, wheelRadius);
   }
-  function hood() {
-    block(.77,.43,1.47,.66,seat+.24,red);
-    if(front){
-      block(.45,1.47,1.49,.76,seat,steel);
-      for(let i=0;i<4;i++) rod([-.38,1.5,.83+i*.15],[.38,1.5,.83+i*.15],1.4,"#192943");
-      for(const side of [-1,1]) ball([side*.59,1.49,seat],3.5,3.6,"#fff8a3");
-    }
-  }
-  if(stage>=2) front?cage():hood();
-  ball([0,-.36,seat],11,3,"#223049");
-  rod([0,.93,.32],[0,.54,seat+.62],3,"#c5dbe0");
-  rod([-.46,.54,seat+.62],[.46,.54,seat+.62],3.4,"#24364b");
-  if(rider) {
-    const skin="#ffb472";
-    for(const side of [1,-1]) {
-      const step=stage?0:Math.sin(run.z*2.4)*side*.16*(front?0:1);
-      const knee=[side*.55,.24+step,seat+(stage ? .04:.28)];
-      const boot=[side*(stage ? .57:.85),.55+step,stage?seat-.52:.16];
-      rod([side*.18,-.36,seat+.12],knee,9,"#214678");
-      rod(knee,boot,8,"#3569a6");
-      ball(boot,6,4.6,"#703b24");
-      ball([boot[0],boot[1]+.08,boot[2]+.05],5.3,3.5,"#ac6333");
-    }
-    ball([0,-.3,seat+.54],10.7,12,"#ff7827");
-    ball([0,-.28,seat+.31],8.6,8.5,"#28558b");
-    for(const side of [1,-1]) {
-      rod([side*.22,-.27,seat+.92],[side*.19,-.26,seat+.37],2.6,"#3267a1");
-      const elbow=[side*.5,.04,seat+.62];
-      rod([side*.34,-.27,seat+.82],elbow,6.7,"#ef5920");
-      rod(elbow,[side*.43,.54,seat+.62],4.8,skin);
-    }
-    const head=point([0,-.23,seat+1.29]);
-    ctx.save();
-    ctx.translate(head.x,head.y);
-    ellipse(0,0,10,11,"#573221");
-    if(front) {
-      ellipse(2,1,8.9,10,skin);
-      ellipse(-7,2,2.5,3,skin);
-      for(const x of [1,7]) {
-        ellipse(x,0,1.7,2.3,"white");
-        ellipse(x+.4,0,1,1.65,"#252438");
-      }
-      ellipse(4,5,3.3,2.1,"#842f32");
-      ellipse(4,4.4,2.8,.85,"white");
-    }
-    ellipse(0,-9,11,6.6,"#16854a");
-    ellipse(-2,-9,8,5,"#37bd57");
-    ellipse(front?6:0,-5,11,2.3,"#116438",-.09);
-    if(front) ellipse(4,-9,1.7,2.6,"#efffac",.55);
-    ctx.restore();
-  }
-  if(stage>=2) front?hood():cage();
-  if(stage===3) block(1.08,-1,.36,seat+1.96,seat+2.12,red);
-  if(front) deck();
+  deck();
 }
 
 function drawCard(icon,key) {
@@ -1015,7 +1281,7 @@ function drawCard(icon,key) {
     const scale=tier(key)>=2 ? .84 : tier(key) ? 1.24 : 1.65;
     ctx.scale(scale,scale);
     ctx.translate(-12,tier(key)>=2?18:-11);
-    drawRig(true,false);
+    drawRig(true);
   } else if(key==="blade") {
     disc(0,0,54,.92);
   } else {
@@ -1049,7 +1315,7 @@ function drawMower() {
   ctx.restore();
   for(const puff of smoke){
     if(home || puff.age<0) continue;
-    const p=project(puff.x,puff.z,1.9+puff.age*2.6);
+    const p=project(puff.x,puff.z,.8+puff.age*2.6);
     ellipse(p.x,p.y,3+puff.age*12,3+puff.age*10,"rgba(239,245,255,"+(.78-puff.age)+")");
   }
 }
@@ -1059,8 +1325,9 @@ function drawParticles() {
     if (particle.z < cameraZ - 8) continue;
     const point = project(particle.x, particle.z, particle.y);
     ctx.globalAlpha = Math.min(1, particle.life * 3);
-    ellipse(point.x, point.y, 3.1 * point.scale, 1.35 * point.scale,
-      particle.kind === 1 ? "#cbe779" : "#ffdc72", particle.spin);
+    ellipse(point.x, point.y, 3.1 * point.scale,
+      (particle.color ? 2.9 : 1.35) * point.scale,
+      particle.color || (particle.kind === 1 ? "#cbe779" : "#ffdc72"), particle.spin);
   }
   ctx.globalAlpha = 1;
 }
@@ -1075,6 +1342,7 @@ function draw() {
   for (let row = last; row >= first; row--) {
     if (riverRow(row)) drawRiver(row);
     else drawGround(row, row);
+    drawTrack(row);
     windmill(row);
     if (mode !== "home" && !mowerDrawn && row * cellSize < cameraZ - 2.4) {
       drawMower();
@@ -1082,9 +1350,14 @@ function draw() {
       mowerDrawn = true;
     }
     drawGrassRow(row);
+    drawFruitPlant(row);
+    drawRailPart(row);
+    drawStation(row);
     drawFence(row);
   }
   bridgeBeacon();
+  drawPartMarkers();
+  drawOrchardTrain();
   if (mode === "home") {
     drawMower();
   }

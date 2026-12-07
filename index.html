@@ -30,7 +30,7 @@
 </header>
 <dialog id="resetDialog" aria-labelledby="resetTitle">
   <h2 id="resetTitle">Start over?</h2>
-  <p>This permanently clears your coins, upgrades, and best distance in this browser.</p>
+  <p>This clears your coins, upgrades, best distance, fruit plants, and railway progress in this browser.</p>
   <form method="dialog">
     <button class="chip" autofocus>Cancel</button>
     <button type="button" id="confirmReset" class="chip">Clear data</button>
@@ -42,14 +42,20 @@
 </section>
 <section class="garage home-only" aria-label="Garage">
   <h2 id="rigName" aria-live="polite"></h2>
+  <section class="railway" aria-label="Orchard railway">
+    <div class="railway-head"><strong>Orchard railway</strong><span id="railCount">0 / 5 parts</span></div>
+    <ol id="railParts" aria-label="Locomotive parts"></ol>
+    <p id="railHint"></p>
+    <button id="callTrain" class="primary" hidden>Call the Train</button>
+  </section>
   <div id="upgrades" class="upgrades"></div>
   <button id="start" class="primary"><svg><use href="#play"/></svg> Start run</button>
   <p class="controls-note"><span class="keyboard"><kbd>A</kbd> <kbd>D</kbd> steer · Hold Space to drive</span><span class="touch">Hold the stick to drive · Drag to steer</span></p>
 </section>
 <section class="run-hud run-only" aria-label="Run stats">
   <div id="grade"></div><div id="driveHint"></div><div class="distance"><strong id="distance">0</strong><span>m</span></div>
+  <div id="partNotice" role="status"></div>
   <div class="tank"><svg><use href="#fuel"/></svg><div id="fuelMeter" class="meter" role="progressbar" aria-label="Fuel" aria-valuemin="0" aria-valuemax="100"><div id="fuelBar"></div></div><b id="fuelPercent">100%</b></div>
-  <div class="tank blade-tank"><span>Blade</span><div id="bladeMeter" class="meter" role="progressbar" aria-label="Blade durability" aria-valuemin="0" aria-valuemax="100"><div id="bladeBar"></div></div><b id="bladePercent">100%</b></div>
 </section>
 <aside class="route-meter run-only" aria-label="Distance progress">
   <div id="routeFill"></div>
@@ -66,7 +72,7 @@
     <div><span>Distance</span><strong id="resultDistance">0 m</strong></div>
     <div><span>Coins earned</span><strong id="resultCoins">+0</strong></div>
   </div>
-  <p id="resultNote">Grass regrows and blades are restored for the next run.</p>
+  <p id="resultNote">Grass regrows. Cut fruit plants stay cut.</p>
   <button id="back" class="primary">Back to garage</button>
 </dialog>
 </main>

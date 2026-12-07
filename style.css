@@ -153,7 +153,14 @@ h1 span { color: #ffe44b; }
 #grade, #driveHint { padding:3px 9px; font-size:.75rem; }
 #bestMark { transform:translateY(calc(50% + var(--shift,0px))); }
 #bestMark::after { top:calc(50% - var(--shift,0px)); }
-.blade-tank span { font-size:.75rem; font-weight:800; }
-.blade-tank b { width:46px; }
-#bladeBar { height:100%; width:100%; border-radius:inherit; background:#ffb35f; }
+.railway { margin-top:6px; padding:6px 9px; border:1px solid #c9ae64; border-radius:10px; background:#162d50ef; color:#fff2c2; }
+.railway-head { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:.8rem; }
+#railCount { font-weight:800; white-space:nowrap; }
+#railParts { list-style:none; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; margin:4px 0; padding:0; }
+#railParts li { text-align:center; border-radius:4px; padding:3px 0; color:#d6e0ed; background:#344765; font-size:clamp(8px,2.4vw,12px); }
+#railParts .installed { color:#193345; background:#ffc865; font-weight:900; }
+#railHint { margin:0; font-size:.73rem; }
+#callTrain { margin-top:5px; min-height:36px; font-size:.9rem; }
+#partNotice { order:5; padding:5px 9px; border-radius:9px; background:#ffda75; color:#22344e; font-weight:900; font-size:.8rem; }
+#partNotice:empty { display:none; }
 
